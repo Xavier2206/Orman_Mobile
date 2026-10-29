@@ -18,6 +18,7 @@ import '../models/tenant_contract.dart';
 import '../models/tenant_installment.dart';
 import '../models/portal_status.dart';
 import 'installment_card.dart';
+import '../../notifications/presentation/notification_bell.dart';
 
 class ContractDetailPage extends StatefulWidget {
   const ContractDetailPage({
@@ -90,6 +91,7 @@ class _ContractDetailPageState extends State<ContractDetailPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: const Text('Detalle del contrato'),
+          actions: const [NotificationBell()],
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
         ),
@@ -117,16 +119,9 @@ class _ContractDetailPageState extends State<ContractDetailPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              contract.propertyName ?? 'Propiedad',
-                              style: theme.textTheme.titleLarge,
-                            ),
-                          ),
-                          _ContractBadge(contract.status),
-                        ],
+                      _ContractIdentity(
+                        propertyName: contract.propertyName ?? 'Propiedad',
+                        status: contract.status,
                       ),
                       if (contract.unitName?.isNotEmpty == true) ...[
                         const SizedBox(height: AppSpacing.x1),
@@ -138,13 +133,9 @@ class _ContractDetailPageState extends State<ContractDetailPage> {
                         ),
                       ],
                       const SizedBox(height: AppSpacing.x3),
-                      _DetailLine(
-                        label: 'Fecha de inicio',
-                        value: Formatters.date(contract.startDate),
-                      ),
-                      _DetailLine(
-                        label: 'Fecha de fin',
-                        value: Formatters.date(contract.endDate),
+                      _ContractDates(
+                        startDate: Formatters.date(contract.startDate),
+                        endDate: Formatters.date(contract.endDate),
                       ),
                       if (contract.rescissionDate != null)
                         _DetailLine(
@@ -156,16 +147,23 @@ class _ContractDetailPageState extends State<ContractDetailPage> {
                           label: 'Motivo de rescisión',
                           value: contract.rescissionReason!,
                         ),
-                      if (contract.monthlyAmount != null)
-                        _DetailLine(
-                          label: 'Monto mensual',
-                          value: Formatters.currency(contract.monthlyAmount),
+                      if (contract.monthlyAmount != null ||
+                          contract.deposit != null) ...[
+                        const SizedBox(height: AppSpacing.x3),
+                        Divider(
+                          height: AppSpacing.x2,
+                          color: theme.dividerColor,
                         ),
-                      if (contract.deposit != null)
-                        _DetailLine(
-                          label: 'Garantía',
-                          value: Formatters.currency(contract.deposit),
+                        const SizedBox(height: AppSpacing.x2),
+                        _ContractAmounts(
+                          monthlyAmount: contract.monthlyAmount == null
+                              ? null
+                              : Formatters.currency(contract.monthlyAmount),
+                          deposit: contract.deposit == null
+                              ? null
+                              : Formatters.currency(contract.deposit),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -216,6 +214,160 @@ class _ContractBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       OrmanStatusBadge(label: status, role: contractStatusRole(status));
+}
+
+class _ContractIdentity extends StatelessWidget {
+  const _ContractIdentity({required this.propertyName, required this.status});
+
+  final String propertyName;
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Text(
+      propertyName,
+      style: Theme.of(context).textTheme.titleLarge,
+      softWrap: true,
+    );
+    final badge = _ContractBadge(status);
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 300 || textScale > 1.2) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title,
+              const SizedBox(height: AppSpacing.x1),
+              badge,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: title),
+            const SizedBox(width: AppSpacing.x2),
+            badge,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ContractDates extends StatelessWidget {
+  const _ContractDates({required this.startDate, required this.endDate});
+
+  final String startDate;
+  final String endDate;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact =
+          constraints.maxWidth < 320 ||
+          MediaQuery.textScalerOf(context).scale(1) > 1.2;
+      final start = _DetailLine(label: 'Fecha de inicio', value: startDate);
+      final end = _DetailLine(label: 'Fecha de fin', value: endDate);
+      if (compact) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [start, end],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: start),
+          const SizedBox(width: AppSpacing.x2),
+          Expanded(child: end),
+        ],
+      );
+    },
+  );
+}
+
+class _ContractAmounts extends StatelessWidget {
+  const _ContractAmounts({this.monthlyAmount, this.deposit});
+
+  final String? monthlyAmount;
+  final String? deposit;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact =
+          constraints.maxWidth < 320 ||
+          MediaQuery.textScalerOf(context).scale(1) > 1.2;
+      final items = <Widget>[
+        if (monthlyAmount != null)
+          _ContractAmount(label: 'Monto mensual', value: monthlyAmount!),
+        if (deposit != null)
+          _ContractAmount(label: 'Garantía', value: deposit!),
+      ];
+      if (items.length == 1) return items.single;
+      if (compact) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            items.first,
+            Divider(
+              height: AppSpacing.x6,
+              color: Theme.of(context).dividerColor,
+            ),
+            items.last,
+          ],
+        );
+      }
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: items.first),
+            VerticalDivider(
+              width: AppSpacing.x6,
+              thickness: 1,
+              color: Theme.of(context).dividerColor,
+            ),
+            Expanded(child: items.last),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+class _ContractAmount extends StatelessWidget {
+  const _ContractAmount({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.ormanColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(color: colors.textMuted),
+          softWrap: true,
+        ),
+        const SizedBox(height: AppSpacing.x1),
+        Text(
+          value,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          softWrap: true,
+        ),
+      ],
+    );
+  }
 }
 
 class _DetailLine extends StatelessWidget {

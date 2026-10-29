@@ -7,11 +7,25 @@ import 'package:http_parser/http_parser.dart';
 import '../../../core/network/api_client.dart';
 import '../models/payment_submission.dart';
 import '../models/qr_collection.dart';
+import '../models/payment_history.dart';
 
 class PaymentApi {
   const PaymentApi(this._http);
 
   final ApiClient _http;
+
+  Future<PaymentHistoryPage> history(int installmentCode, int page) async =>
+      PaymentHistoryPage.fromJson(
+        await _http.getJson(
+          'api/v1/inquilino/cuotas/$installmentCode/pagos',
+          queryParameters: {'page': page, 'size': 20},
+        ),
+      );
+
+  Future<Object?> proofMetadata(int code) =>
+      _http.getJson('api/v1/pagos/$code/comprobante/metadata');
+  Future<Uint8List> proof(int code) =>
+      _http.getBytes('api/v1/pagos/$code/comprobante');
 
   Future<QrCollection> getCurrentQr(int installmentCode) async =>
       QrCollection.fromJson(

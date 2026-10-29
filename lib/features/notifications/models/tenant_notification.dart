@@ -9,6 +9,7 @@ class TenantNotification {
     this.type,
     this.referenceType,
     this.referenceId,
+    this.installmentCode,
     this.createdAt,
     this.readAt,
   });
@@ -19,6 +20,7 @@ class TenantNotification {
   final String? type;
   final String? referenceType;
   final int? referenceId;
+  final int? installmentCode;
   final DateTime? createdAt;
   final bool isRead;
   final DateTime? readAt;
@@ -35,6 +37,7 @@ class TenantNotification {
       message: jsonString(json['mensaje']) ?? '',
       referenceType: jsonString(json['referenciaTipo']),
       referenceId: jsonInt(json['referenciaId']),
+      installmentCode: jsonInt(json['codcuo']),
       createdAt: jsonDate(json['fechaCreacion']),
       isRead: json['leida'] == true,
       readAt: jsonDate(json['fechaLectura']),

@@ -3,7 +3,8 @@ import 'dart:convert';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'notification_permission_controller.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../../../core/auth/auth_session_lifecycle.dart';
@@ -82,7 +83,8 @@ abstract interface class LocalNotificationGateway {
   Future<bool?> requestAndroidPermission();
 }
 
-class FlutterLocalNotificationGateway implements LocalNotificationGateway {
+class FlutterLocalNotificationGateway
+    implements LocalNotificationGateway, NotificationPermissionGateway {
   FlutterLocalNotificationGateway({
     FlutterLocalNotificationsPlugin? notifications,
     DeviceInfoPlugin? deviceInfo,
@@ -157,12 +159,66 @@ class FlutterLocalNotificationGateway implements LocalNotificationGateway {
   @override
   Future<bool?> requestAndroidPermission() async {
     final androidInfo = await _deviceInfo.androidInfo;
-    if (androidInfo.version.sdkInt < 33) return true;
+    if (androidInfo.version.sdkInt < 33) {
+      return _notifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.areNotificationsEnabled();
+    }
     return _notifications
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >()
         ?.requestNotificationsPermission();
+  }
+
+  @override
+  Future<NotificationPermissionState> inspect() async {
+    final android = _notifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (android == null) throw StateError('Android notifications unavailable');
+    final sdk = (await _deviceInfo.androidInfo).version.sdkInt;
+    final enabled = await android.areNotificationsEnabled();
+    if (enabled == null) throw StateError('Unknown notification state');
+    bool channelEnabled = true;
+    if (sdk >= 26) {
+      await createAndroidChannel();
+      final channels = await android.getNotificationChannels();
+      final matches = channels?.where(
+        (c) => c.id == ormanNotificationChannelId,
+      );
+      if (matches == null || matches.isEmpty) {
+        throw StateError('Unknown channel state');
+      }
+      channelEnabled = matches.first.importance != Importance.none;
+    }
+    return NotificationPermissionState(
+      enabled: enabled,
+      channelEnabled: channelEnabled,
+      canRequest: sdk >= 33,
+    );
+  }
+
+  @override
+  Future<void> request() async {
+    await requestAndroidPermission();
+  }
+
+  @override
+  Future<bool> openSettings() async =>
+      await _notifications.openAppNotificationSettings() ?? false;
+  @override
+  Future<String> installationEpoch() async {
+    final epoch = await const MethodChannel(
+      'com.orman.orman/fcm_fid_registration',
+    ).invokeMethod<String>('installationEpoch');
+    if (epoch == null || epoch.isEmpty) {
+      throw StateError('Unknown installation');
+    }
+    return epoch;
   }
 }
 
@@ -177,6 +233,7 @@ class PushNotificationService implements AuthSessionLifecycle {
   final PushMessagingGateway messaging;
   final LocalNotificationGateway localNotifications;
   Future<void> Function()? onInboxRefresh;
+  void Function(int?)? onInstallmentInvalidated;
 
   StreamSubscription<PushNotificationMessage>? _foregroundSubscription;
   StreamSubscription<PushNotificationMessage>? _openedSubscription;
@@ -184,7 +241,6 @@ class PushNotificationService implements AuthSessionLifecycle {
   ValueChanged<PushNotificationDestination>? _onDestination;
   bool _initialized = false;
   bool _authenticated = false;
-  bool _permissionRequestStarted = false;
   bool _disposed = false;
   final Set<String> _displayedKeys = <String>{};
 
@@ -241,8 +297,6 @@ class PushNotificationService implements AuthSessionLifecycle {
     } on Object {
       // Cold-start push navigation is optional; keep normal startup available.
     }
-
-    _requestPermissionIfReady();
   }
 
   Future<void> handleForegroundMessage(PushNotificationMessage message) async {
@@ -250,6 +304,14 @@ class PushNotificationService implements AuthSessionLifecycle {
       message.data,
       messageId: message.messageId,
     );
+    if (_authenticated && !_disposed) {
+      if (destination == null ||
+          destination.type == OrmanPushNotificationType.paymentConfirmed ||
+          destination.type == OrmanPushNotificationType.paymentRejected) {
+        final code = int.tryParse(message.data['codcuo']?.toString() ?? '');
+        onInstallmentInvalidated?.call(code != null && code > 0 ? code : null);
+      }
+    }
     if (destination != null) {
       if (!_displayedKeys.add(destination.deduplicationKey)) return;
       _trimKeys(_displayedKeys);
@@ -301,7 +363,6 @@ class PushNotificationService implements AuthSessionLifecycle {
   @override
   void onAuthenticated() {
     _authenticated = true;
-    _requestPermissionIfReady();
   }
 
   @override
@@ -322,25 +383,6 @@ class PushNotificationService implements AuthSessionLifecycle {
     await _openedSubscription?.cancel();
     _foregroundSubscription = null;
     _openedSubscription = null;
-  }
-
-  void _requestPermissionIfReady() {
-    if (!_initialized ||
-        !_authenticated ||
-        _permissionRequestStarted ||
-        _disposed) {
-      return;
-    }
-    _permissionRequestStarted = true;
-    unawaited(_requestPermission());
-  }
-
-  Future<void> _requestPermission() async {
-    try {
-      await localNotifications.requestAndroidPermission();
-    } on Object {
-      // Permission denial or platform errors must not affect authentication.
-    }
   }
 
   Future<void> _refreshInboxBestEffort() async {

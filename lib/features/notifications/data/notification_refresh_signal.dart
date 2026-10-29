@@ -21,6 +21,15 @@ class NotificationRefreshSignal extends ChangeNotifier
 
   bool get isAuthenticated => _authenticated && !_disposed;
 
+  // Independent from the inbox throttle: every invalidation must be retained.
+  final ValueNotifier<int> installmentChanges = ValueNotifier(0);
+  int? affectedInstallment;
+  void invalidateInstallment([int? code]) {
+    if (!isAuthenticated) return;
+    affectedInstallment = code;
+    installmentChanges.value++;
+  }
+
   /// Returns true only when a refresh notification was emitted.
   bool requestRefresh() {
     if (!isAuthenticated) return false;
@@ -48,18 +57,22 @@ class NotificationRefreshSignal extends ChangeNotifier
   void onSigningOut() {
     _authenticated = false;
     _lastRefreshAt = null;
+    installmentChanges.value++;
   }
 
   @override
   void onUnauthenticated() {
     _authenticated = false;
     _lastRefreshAt = null;
+    installmentChanges.value++;
   }
 
   @override
   void dispose() {
     _disposed = true;
     _authenticated = false;
+    installmentChanges.value++;
+    installmentChanges.dispose();
     super.dispose();
   }
 }

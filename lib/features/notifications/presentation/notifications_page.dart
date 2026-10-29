@@ -14,26 +14,30 @@ import '../../../shared/widgets/orman_card.dart';
 import '../../../shared/widgets/orman_page_background.dart';
 import '../../../shared/widgets/orman_status_badge.dart';
 import '../data/notification_api.dart';
+import '../data/notification_center.dart';
 import '../data/notification_refresh_signal.dart';
 import '../models/tenant_notification.dart';
+import 'notification_permission_prompt.dart';
 
 class NotificationsPage extends StatefulWidget {
   const NotificationsPage({
     required this.apiClient,
     required this.onUnreadCountChanged,
     this.refreshSignal,
+    this.center,
     super.key,
   });
 
   final ApiClient apiClient;
   final ValueChanged<int> onUnreadCountChanged;
   final NotificationRefreshSignal? refreshSignal;
+  final NotificationCenter? center;
 
   @override
   State<NotificationsPage> createState() => _NotificationsPageState();
 }
 
-class _NotificationsPageState extends State<NotificationsPage> {
+class _NotificationsPageState extends State<NotificationsPage> with RouteAware {
   late final NotificationApi _api = NotificationApi(widget.apiClient);
   final List<TenantNotification> _items = [];
   bool _loading = false;
@@ -43,6 +47,31 @@ class _NotificationsPageState extends State<NotificationsPage> {
   String? _error;
   bool _refreshing = false;
   bool _refreshPending = false;
+  bool _openingItem = false;
+  PageRoute<dynamic>? _observedRoute;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (widget.center != null &&
+        route is PageRoute<dynamic> &&
+        route != _observedRoute) {
+      if (_observedRoute != null) {
+        widget.center!.routeObserver.unsubscribe(this);
+      }
+      _observedRoute = route;
+      widget.center!.routeObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPopNext() {
+    if (_refreshPending && !_openingItem) {
+      _refreshPending = false;
+      unawaited(_refreshFromBackend());
+    }
+  }
 
   @override
   void initState() {
@@ -96,6 +125,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   void _onRefreshRequested() {
     if (widget.refreshSignal?.isAuthenticated != true || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      _refreshPending = true;
+      return;
+    }
     unawaited(_refreshFromBackend());
   }
 
@@ -123,6 +156,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _loading ||
         _loadingMore ||
         !mounted ||
+        ModalRoute.of(context)?.isCurrent == false ||
         widget.refreshSignal?.isAuthenticated != true) {
       return;
     }
@@ -131,6 +165,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   Future<void> _refreshSummary() async {
+    if (widget.center != null) {
+      await widget.center!.refresh();
+      return;
+    }
     if (widget.refreshSignal != null &&
         !widget.refreshSignal!.isAuthenticated) {
       return;
@@ -148,12 +186,23 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   Future<void> _openNotification(TenantNotification item) async {
+    if (_openingItem) return;
+    _openingItem = true;
+    try {
+      await _openNotificationItem(item);
+    } finally {
+      _openingItem = false;
+    }
+  }
+
+  Future<void> _openNotificationItem(TenantNotification item) async {
     TenantNotification current = item;
     try {
       current = await _api.get(item.code);
       if (!current.isRead) {
         current = await _api.markRead(item.code);
         _replace(current);
+        if (widget.center != null) await widget.center!.invalidate();
         await _refreshSummary();
       }
     } on Object catch (error) {
@@ -165,16 +214,22 @@ class _NotificationsPageState extends State<NotificationsPage> {
     }
 
     if (!mounted) return;
-    if (current.referenceType?.toUpperCase() == 'CUOTA' &&
-        current.referenceId != null) {
+    final reference = current.referenceType?.toUpperCase();
+    final quotaCode = reference == 'CUOTA'
+        ? current.referenceId
+        : reference == 'PAGO'
+        ? current.installmentCode
+        : null;
+    if (quotaCode != null && quotaCode > 0) {
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (context) => InstallmentDetailPage(
             apiClient: widget.apiClient,
-            installmentCode: current.referenceId!,
+            installmentCode: quotaCode,
           ),
         ),
       );
+      _refreshPending = false;
       await _load(reset: true);
       await _refreshSummary();
       return;
@@ -203,6 +258,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   @override
   void dispose() {
+    widget.center?.routeObserver.unsubscribe(this);
     widget.refreshSignal?.removeListener(_onRefreshRequested);
     super.dispose();
   }
@@ -211,6 +267,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.ormanColors;
+    final permissions = NotificationPermissionScope.of(context);
     return OrmanPageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -221,6 +278,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         ),
         body: RefreshIndicator(
           onRefresh: () async {
+            if (widget.center != null) unawaited(widget.center!.invalidate());
             if (widget.refreshSignal?.isAuthenticated == true) {
               await _refreshFromBackend();
             } else {
@@ -237,6 +295,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
               AppSpacing.x6,
             ),
             children: [
+              if (permissions != null && permissions.state?.ready != true)
+                NotificationPermissionPanel(controller: permissions),
               if (_loading && _items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(AppSpacing.x8),

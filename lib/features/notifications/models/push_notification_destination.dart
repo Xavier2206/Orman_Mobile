@@ -18,7 +18,7 @@ enum OrmanPushNotificationType {
   String get fallbackBody => switch (this) {
     paymentConfirmed => 'Tu pago fue confirmado. Toca para consultar la cuota.',
     paymentRejected =>
-      'Tu pago requiere revisión. Toca para consultar la cuota.',
+      'Tu comprobante fue rechazado. Toca para consultar la cuota.',
     installmentDueSoon => 'Tienes una cuota próxima a vencer.',
     installmentOverdue => 'Tienes una cuota vencida.',
   };

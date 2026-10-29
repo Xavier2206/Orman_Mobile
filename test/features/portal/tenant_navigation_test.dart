@@ -36,6 +36,106 @@ void main() {
     expect(find.text('En revisión: Bs 500,00'), findsOneWidget);
   });
 
+  testWidgets(
+    'contract and installment details fit long data at narrow widths and enlarged text',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final statusValues = ['PENDIENTE', 'PARCIAL', 'PAGADA', 'ANULADA'];
+      var caseIndex = 0;
+
+      for (final themeKind in OrmanThemeKind.values) {
+        for (final width in [320.0, 360.0, 412.0]) {
+          for (final textScale in [1.0, 2.0]) {
+            final status = statusValues[caseIndex++ % statusValues.length];
+            final contract = contractJson()
+              ..['nombrePropiedad'] =
+                  'Edificio residencial con denominación extensa para evaluar ajuste'
+              ..['nombreUnidad'] =
+                  'Departamento familiar ubicado en el último nivel, unidad A-300'
+              ..['fechaRescision'] = '2026-10-01'
+              ..['motivoRescision'] =
+                  'Rescisión anticipada por acuerdo entre las partes contratantes'
+              ..['montoMensual'] = 987654321.99
+              ..['garantia'] = 876543210.99;
+            final installment = installmentJson(estado: status)
+              ..['monto'] = 987654321.99
+              ..['montoConfirmado'] = 456789123.45
+              ..['montoPendienteRevision'] = 123456789.12
+              ..['saldo'] = 530864199.42;
+            final api = createFakePortalApi(
+              onRequest: (options, requestStream) async {
+                if (options.path.endsWith('/inquilino/contratos/12/cuotas')) {
+                  return jsonResponse([installment]);
+                }
+                if (options.path.endsWith('/inquilino/contratos/12')) {
+                  return jsonResponse(contract);
+                }
+                return jsonResponse({});
+              },
+            );
+
+            tester.view.physicalSize = Size(width, 900);
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: AppTheme.forKind(themeKind),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(textScale)),
+                  child: child!,
+                ),
+                home: ContractDetailPage(
+                  key: ValueKey('$themeKind-$width-$textScale'),
+                  apiClient: api,
+                  contractCode: 12,
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tester.scrollUntilVisible(
+              find.text('Septiembre 2026'),
+              240,
+              scrollable: find
+                  .descendant(
+                    of: find.byKey(const Key('contract-detail-scroll')),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+
+            expect(
+              find.text(
+                'Edificio residencial con denominación extensa para evaluar ajuste',
+              ),
+              findsOneWidget,
+            );
+            expect(find.text('Fecha de rescisión'), findsOneWidget);
+            expect(
+              find.text(
+                'Rescisión anticipada por acuerdo entre las partes contratantes',
+              ),
+              findsOneWidget,
+            );
+            expect(find.text('En revisión: Bs 123.456.789,12'), findsOneWidget);
+            expect(find.text(status), findsOneWidget);
+            expect(
+              find.text('VENCIDA'),
+              findsOneWidget,
+              reason: '$themeKind width=$width textScale=$textScale',
+            );
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '$themeKind width=$width textScale=$textScale',
+            );
+          }
+        }
+      }
+    },
+  );
+
   testWidgets('installment detail shows backend saldo and review amount', (
     tester,
   ) async {
@@ -92,7 +192,7 @@ void main() {
   });
 
   testWidgets(
-    'review payments covering the remaining saldo block new payment',
+    'any amount pending review blocks another payment on that installment',
     (tester) async {
       final api = createFakePortalApi(
         onRequest: (options, stream) async {
@@ -100,8 +200,8 @@ void main() {
             return jsonResponse(
               installmentJson(
                 estado: 'PENDIENTE',
-                saldo: 500,
-                montoPendienteRevision: 500,
+                saldo: 1000,
+                montoPendienteRevision: 75,
               ),
             );
           }
@@ -116,12 +216,97 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Registrar pago'), findsNothing);
+      final submitButton = tester.widget<ElevatedButton>(
+        find.ancestor(
+          of: find.text('Registrar pago'),
+          matching: find.byType(ElevatedButton),
+        ),
+      );
+      expect(submitButton.onPressed, isNull);
       expect(
         find.text(
-          'Tienes un pago pendiente de revisión que cubre el saldo restante.',
+          'Tienes Bs 75,00 pendientes de revisión para esta cuota. '
+          'Espera a que se resuelvan antes de presentar otro pago.',
         ),
         findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'multiple historical pending payments stay blocked by their sum',
+    (tester) async {
+      final api = createFakePortalApi(
+        onRequest: (options, requestStream) async =>
+            options.path.endsWith('/inquilino/cuotas/88')
+            ? jsonResponse(
+                installmentJson(
+                  estado: 'PARCIAL',
+                  saldo: 900,
+                  montoPendienteRevision: 175,
+                ),
+              )
+            : jsonResponse({}),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.forKind(OrmanThemeKind.orman),
+          home: InstallmentDetailPage(apiClient: api, installmentCode: 88),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final button = tester.widget<ElevatedButton>(
+        find.ancestor(
+          of: find.text('Registrar pago'),
+          matching: find.byType(ElevatedButton),
+        ),
+      );
+      expect(button.onPressed, isNull);
+      expect(
+        find.text(
+          'Tienes Bs 175,00 pendientes de revisión para esta cuota. '
+          'Espera a que se resuelvan antes de presentar otro pago.',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'a different installment without pending review stays available',
+    (tester) async {
+      final api = createFakePortalApi(
+        onRequest: (options, requestStream) async =>
+            options.path.endsWith('/inquilino/cuotas/89')
+            ? jsonResponse(
+                installmentJson(
+                  codcuo: 89,
+                  estado: 'PARCIAL',
+                  saldo: 900,
+                  montoPendienteRevision: 0,
+                ),
+              )
+            : jsonResponse({}),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.forKind(OrmanThemeKind.orman),
+          home: InstallmentDetailPage(apiClient: api, installmentCode: 89),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final button = tester.widget<ElevatedButton>(
+        find.ancestor(
+          of: find.text('Registrar pago'),
+          matching: find.byType(ElevatedButton),
+        ),
+      );
+      expect(button.onPressed, isNotNull);
+      expect(
+        find.textContaining('pendientes de revisión para esta cuota'),
+        findsNothing,
       );
     },
   );
@@ -148,14 +333,15 @@ void main() {
       expect(amountField.enabled, isFalse);
       expect(
         find.text(
-          'Puedes registrar hasta Bs 0,00. Se permiten pagos parciales.',
+          'Tienes Bs 500,00 pendientes de revisión para esta cuota. '
+          'Espera a que se resuelvan antes de presentar otro pago.',
         ),
         findsOneWidget,
       );
     },
   );
 
-  testWidgets('history button explains the tenant permission restriction', (
+  testWidgets('history button opens tenant history and returns to quota', (
     tester,
   ) async {
     final requestedPaths = <String>[];
@@ -164,6 +350,9 @@ void main() {
         requestedPaths.add(options.path);
         if (options.path.endsWith('/inquilino/cuotas/88')) {
           return jsonResponse(installmentJson());
+        }
+        if (options.path.endsWith('/inquilino/cuotas/88/pagos')) {
+          return jsonResponse({'content': [], 'page': 0, 'last': true});
         }
         return jsonResponse({});
       },
@@ -181,12 +370,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text(
-        'El historial de pagos todavía no está disponible para inquilinos.',
-      ),
+      find.text('No hay pagos registrados para esta cuota.'),
       findsOneWidget,
     );
-    expect(requestedPaths.where((path) => path.endsWith('/pagos')), isEmpty);
+    expect(
+      requestedPaths.where(
+        (path) => path.endsWith('/inquilino/cuotas/88/pagos'),
+      ),
+      hasLength(1),
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Detalle de cuota'), findsOneWidget);
   });
 
   testWidgets('QR sheet explains when the owner has no current QR', (
@@ -222,6 +417,9 @@ void main() {
         home: PaymentFormPage(
           apiClient: createFakePortalApi(
             onRequest: (options, stream) async {
+              if (options.path.endsWith('/inquilino/cuotas/88')) {
+                return jsonResponse(installmentJson(montoPendienteRevision: 0));
+              }
               requestPaths.add(options.path);
               return jsonResponse({});
             },
@@ -237,7 +435,7 @@ void main() {
     expect(find.text('En revisión'), findsOneWidget);
     expect(
       find.text(
-        'Puedes registrar hasta Bs 1.000,00. Se permiten pagos parciales.',
+        'Puedes registrar hasta Bs 1.500,00. Se permiten pagos parciales.',
       ),
       findsOneWidget,
     );
@@ -251,7 +449,7 @@ void main() {
     await tester.tap(find.text('Enviar comprobante'));
     await tester.pumpAndSettle();
     expect(
-      find.text('El monto supera el máximo que puedes registrar: Bs 1.000,00.'),
+      find.text('El monto supera el máximo que puedes registrar: Bs 1.500,00.'),
       findsOneWidget,
     );
 
@@ -264,7 +462,7 @@ void main() {
     await tester.tap(find.text('Enviar comprobante'));
     await tester.pumpAndSettle();
     expect(find.text('Selecciona el comprobante del pago.'), findsOneWidget);
-    expect(requestPaths, isEmpty);
+    expect(requestPaths.where((path) => path.endsWith('/pagos')), isEmpty);
   });
 
   testWidgets('CUOTA notification opens a freshly loaded quota detail', (

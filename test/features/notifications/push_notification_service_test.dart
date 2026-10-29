@@ -36,6 +36,60 @@ void main() {
     await messaging.close();
   });
 
+  test(
+    'payment invalidations survive visual deduplication and missing codcuo',
+    () async {
+      final affected = <int?>[];
+      service.onInstallmentInvalidated = affected.add;
+      await service.start();
+      service.onAuthenticated();
+      final message = _message(OrmanPushNotificationType.paymentConfirmed);
+      await service.handleForegroundMessage(message);
+      await service.handleForegroundMessage(message);
+      await service.handleForegroundMessage(
+        const PushNotificationMessage(data: {'tipo': 'PAGO_RECHAZADO'}),
+      );
+      expect(affected, [
+        message.data['codcuo'] is String
+            ? int.parse(message.data['codcuo'] as String)
+            : message.data['codcuo'],
+        int.parse(message.data['codcuo'] as String),
+        null,
+      ]);
+      expect(localNotifications.shown, hasLength(1));
+      service.onSigningOut();
+      await service.handleForegroundMessage(message);
+      expect(affected, hasLength(3));
+    },
+  );
+
+  test(
+    'rejection fallback is explicit while received title and body take priority',
+    () async {
+      await service.start();
+      await service.handleForegroundMessage(
+        _message(
+          OrmanPushNotificationType.paymentRejected,
+          notificationCode: 901,
+          notificationTitle: null,
+          notificationBody: null,
+        ),
+      );
+      expect(
+        localNotifications.shown.single.body,
+        'Tu comprobante fue rechazado. Toca para consultar la cuota.',
+      );
+      await service.handleForegroundMessage(
+        _message(
+          OrmanPushNotificationType.paymentRejected,
+          notificationCode: 902,
+        ),
+      );
+      expect(localNotifications.shown.last.title, 'Pago ORMAN');
+      expect(localNotifications.shown.last.body, 'Consulta la cuota en ORMAN.');
+    },
+  );
+
   for (final type in OrmanPushNotificationType.values) {
     test('foreground ${type.value} displays one local notification', () async {
       await service.start();
@@ -194,24 +248,27 @@ void main() {
     expect(destinations.single.installmentCode, 42);
   });
 
-  test('permission denial does not fail authentication', () async {
-    localNotifications.permissionResult = false;
-    final events = AuthSessionEvents();
-    final manager = SessionManager(
-      service: FakeAuthSessionService(),
-      sessionEvents: events,
-    );
-    manager.addLifecycle(service);
-    addTearDown(manager.dispose);
-    addTearDown(events.dispose);
-    await service.start();
+  test(
+    'authentication never requests notification permission automatically',
+    () async {
+      localNotifications.permissionResult = false;
+      final events = AuthSessionEvents();
+      final manager = SessionManager(
+        service: FakeAuthSessionService(),
+        sessionEvents: events,
+      );
+      manager.addLifecycle(service);
+      addTearDown(manager.dispose);
+      addTearDown(events.dispose);
+      await service.start();
 
-    await manager.signIn(login: 'inquilino.demo', password: 'clave');
-    await Future<void>.delayed(Duration.zero);
+      await manager.signIn(login: 'inquilino.demo', password: 'clave');
+      await Future<void>.delayed(Duration.zero);
 
-    expect(manager.state.status, AuthStatus.authenticated);
-    expect(localNotifications.permissionRequests, 1);
-  });
+      expect(manager.state.status, AuthStatus.authenticated);
+      expect(localNotifications.permissionRequests, 0);
+    },
+  );
 
   test('service startup and listeners are idempotent', () async {
     await Future.wait([service.start(), service.start()]);

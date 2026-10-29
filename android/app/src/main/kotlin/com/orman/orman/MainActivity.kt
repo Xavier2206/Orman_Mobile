@@ -12,7 +12,11 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FID_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method == REGISTER_FID_METHOD) {
+                if (call.method == "installationEpoch") {
+                    @Suppress("DEPRECATION")
+                    val epoch = packageManager.getPackageInfo(packageName, 0).firstInstallTime
+                    result.success(epoch.toString())
+                } else if (call.method == REGISTER_FID_METHOD) {
                     registerFid(result)
                 } else {
                     result.notImplemented()

@@ -8,6 +8,9 @@ import '../core/auth/session_manager.dart';
 import '../features/auth/presentation/authenticated_home_page.dart';
 import '../features/auth/presentation/login_page.dart';
 import '../features/notifications/data/notification_navigation_coordinator.dart';
+import '../features/notifications/data/notification_center.dart';
+import '../features/notifications/data/notification_permission_controller.dart';
+import '../features/notifications/presentation/notification_permission_prompt.dart';
 import '../features/notifications/data/notification_refresh_signal.dart';
 import '../features/notifications/data/push_installation_service.dart';
 import '../features/notifications/data/push_notification_service.dart';
@@ -24,9 +27,11 @@ class OrmanApp extends StatefulWidget {
     this.pushInstallationService,
     this.pushNotificationService,
     this.notificationRefreshSignal,
+    this.notificationPermissions,
     super.key,
   });
 
+  final NotificationPermissionController? notificationPermissions;
   final SessionManager sessionManager;
   final ApiClient apiClient;
   final PushInstallationService? pushInstallationService;
@@ -44,6 +49,7 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
   PushNotificationService? _registeredPushService;
   NotificationRefreshSignal? _ownedRefreshSignal;
   NotificationRefreshSignal? _boundRefreshSignal;
+  NotificationCenter? _notificationCenter;
 
   NotificationRefreshSignal get _refreshSignal =>
       widget.notificationRefreshSignal ??
@@ -56,6 +62,7 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
     _navigatorKey = GlobalKey<NavigatorState>();
     WidgetsBinding.instance.addObserver(this);
     _bindNotificationLifecycle();
+    unawaited(widget.notificationPermissions?.initialize());
     unawaited(_themeController.restoreSavedTheme());
     unawaited(widget.sessionManager.restoreSession());
   }
@@ -74,6 +81,11 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
         pushServiceChanged ||
         refreshSignalChanged) {
       final oldCoordinator = _notificationCoordinator;
+      final oldCenter = _notificationCenter;
+      if (oldCenter != null) {
+        oldWidget.sessionManager.removeLifecycle(oldCenter);
+        oldCenter.dispose();
+      }
       if (oldCoordinator != null) {
         oldWidget.sessionManager.removeLifecycle(oldCoordinator);
         oldCoordinator.dispose();
@@ -82,6 +94,7 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
       if (oldPushService != null) {
         oldWidget.sessionManager.removeLifecycle(oldPushService);
         oldPushService.setDestinationHandler(null);
+        oldPushService.onInstallmentInvalidated = null;
         oldPushService.setInboxRefreshHandler(null);
         if (oldPushService != widget.pushNotificationService) {
           unawaited(oldPushService.dispose());
@@ -107,10 +120,14 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
     final refreshSignal = _refreshSignal;
     _boundRefreshSignal = refreshSignal;
     widget.sessionManager.addLifecycle(refreshSignal);
+    final center = NotificationCenter(widget.apiClient, refreshSignal);
+    _notificationCenter = center;
+    widget.sessionManager.addLifecycle(center);
 
     final coordinator = NotificationNavigationCoordinator(
       apiClient: widget.apiClient,
       navigateToInstallment: _navigateToInstallment,
+      onRead: () => unawaited(center.invalidate()),
     );
     _notificationCoordinator = coordinator;
     widget.sessionManager.addLifecycle(coordinator);
@@ -119,8 +136,10 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
     _registeredPushService = pushService;
     if (pushService != null) {
       pushService.setDestinationHandler(coordinator.receive);
+      pushService.onInstallmentInvalidated =
+          refreshSignal.invalidateInstallment;
       pushService.setInboxRefreshHandler(() async {
-        refreshSignal.requestRefresh();
+        if (!refreshSignal.requestRefresh()) unawaited(center.invalidate());
       });
       widget.sessionManager.addLifecycle(pushService);
       unawaited(pushService.start());
@@ -129,7 +148,13 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshSignal.onAppResumed();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.notificationPermissions?.refresh());
+      _refreshSignal.invalidateInstallment();
+      if (!_refreshSignal.requestRefresh()) {
+        unawaited(_notificationCenter?.invalidate());
+      }
+    }
   }
 
   bool _navigateToInstallment(int installmentCode) {
@@ -152,6 +177,12 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _themeController.dispose();
+    widget.notificationPermissions?.dispose();
+    final center = _notificationCenter;
+    if (center != null) {
+      widget.sessionManager.removeLifecycle(center);
+      center.dispose();
+    }
     final coordinator = _notificationCoordinator;
     if (coordinator != null) {
       widget.sessionManager.removeLifecycle(coordinator);
@@ -161,6 +192,7 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
     if (pushService != null) {
       widget.sessionManager.removeLifecycle(pushService);
       pushService.setDestinationHandler(null);
+      pushService.onInstallmentInvalidated = null;
       pushService.setInboxRefreshHandler(null);
       unawaited(pushService.dispose());
     }
@@ -187,9 +219,19 @@ class _OrmanAppState extends State<OrmanApp> with WidgetsBindingObserver {
           builder: (context, _) {
             return MaterialApp(
               navigatorKey: _navigatorKey,
+              navigatorObservers: [_notificationCenter!.routeObserver],
               title: 'ORMAN',
               debugShowCheckedModeBanner: false,
               theme: AppTheme.forKind(_themeController.theme),
+              builder: (context, child) => NotificationCenterScope(
+                center: _notificationCenter!,
+                child: widget.notificationPermissions == null
+                    ? child!
+                    : NotificationPermissionGate(
+                        controller: widget.notificationPermissions!,
+                        child: child!,
+                      ),
+              ),
               home: switch (widget.sessionManager.state.status) {
                 AuthStatus.initializing => const _SessionSplashPage(),
                 AuthStatus.unauthenticated => LoginPage(

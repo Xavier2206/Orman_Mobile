@@ -16,6 +16,7 @@ class NotificationNavigationCoordinator implements AuthSessionLifecycle {
     required ApiClient apiClient,
     required this.navigateToInstallment,
     NotificationReadMarker? markRead,
+    this.onRead,
   }) : _markRead =
            markRead ??
            ((code) async {
@@ -24,6 +25,7 @@ class NotificationNavigationCoordinator implements AuthSessionLifecycle {
 
   final InstallmentNavigation navigateToInstallment;
   final NotificationReadMarker _markRead;
+  final VoidCallback? onRead;
   final Set<String> _handledKeys = <String>{};
 
   PushNotificationDestination? _pendingDestination;
@@ -113,6 +115,7 @@ class NotificationNavigationCoordinator implements AuthSessionLifecycle {
   Future<void> _markReadBestEffort(int notificationCode) async {
     try {
       await _markRead(notificationCode);
+      onRead?.call();
     } on Object {
       // Opening the requested installment must not depend on marking read.
     }

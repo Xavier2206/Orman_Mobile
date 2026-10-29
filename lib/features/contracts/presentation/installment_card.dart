@@ -25,6 +25,7 @@ class InstallmentCard extends StatelessWidget {
     final colors = context.ormanColors;
     final role = installmentStatusRole(installment.status);
     final pending = installment.pendingReviewAmount ?? 0;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
 
     return OrmanCard(
       padding: EdgeInsets.zero,
@@ -35,18 +36,38 @@ class InstallmentCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      Formatters.period(installment.period),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final period = Text(
+                    Formatters.period(installment.period),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
-                  ),
-                  OrmanStatusBadge(label: installment.status, role: role),
-                ],
+                    softWrap: true,
+                  );
+                  final badge = OrmanStatusBadge(
+                    label: installment.status,
+                    role: role,
+                  );
+                  if (constraints.maxWidth < 300 || textScale > 1.2) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        period,
+                        const SizedBox(height: AppSpacing.x1),
+                        badge,
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: period),
+                      const SizedBox(width: AppSpacing.x2),
+                      badge,
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: AppSpacing.x2),
               _AmountLine(
@@ -84,6 +105,7 @@ class InstallmentCard extends StatelessWidget {
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.textMuted,
                   ),
+                  softWrap: true,
                 ),
               ],
             ],
@@ -109,26 +131,41 @@ class _AmountLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.ormanColors;
-    return Padding(
-      padding: const EdgeInsets.only(top: AppSpacing.x1),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.textMuted,
-              ),
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth < 290 ||
+            MediaQuery.textScalerOf(context).scale(1) > 1.2;
+        final labelWidget = Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(color: colors.textMuted),
+          softWrap: true,
+        );
+        final valueWidget = Text(
+          value,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontWeight: emphasize ? FontWeight.w700 : null,
           ),
-          Text(
-            value,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: emphasize ? FontWeight.w700 : null,
-            ),
-          ),
-        ],
-      ),
+          softWrap: true,
+          textAlign: compact ? TextAlign.start : TextAlign.end,
+        );
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.x1),
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [labelWidget, valueWidget],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: labelWidget),
+                    const SizedBox(width: AppSpacing.x2),
+                    Flexible(child: valueWidget),
+                  ],
+                ),
+        );
+      },
     );
   }
 }

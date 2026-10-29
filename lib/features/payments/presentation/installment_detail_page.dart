@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_spacing.dart';
@@ -17,7 +15,11 @@ import '../../../shared/widgets/orman_card.dart';
 import '../../../shared/widgets/orman_page_background.dart';
 import '../../../shared/widgets/orman_status_badge.dart';
 import 'payment_form_page.dart';
+import 'payment_history_screen.dart';
+import '../data/installment_refresh_controller.dart';
+import 'installment_refresh_binding.dart';
 import 'qr_collection_sheet.dart';
+import '../../notifications/presentation/notification_bell.dart';
 
 class InstallmentDetailPage extends StatefulWidget {
   const InstallmentDetailPage({
@@ -33,32 +35,49 @@ class InstallmentDetailPage extends StatefulWidget {
   State<InstallmentDetailPage> createState() => _InstallmentDetailPageState();
 }
 
-class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
-  late final ContractApi _api = ContractApi(widget.apiClient);
-  TenantInstallment? _installment;
-  bool _loading = true;
-  String? _error;
+class _InstallmentDetailPageState extends State<InstallmentDetailPage>
+    with InstallmentRefreshBinding<InstallmentDetailPage> {
+  ContractApi get _api => ContractApi(widget.apiClient);
+  @override
+  late InstallmentRefreshController quotaController =
+      InstallmentRefreshController(widget.installmentCode, _api.getInstallment);
+  TenantInstallment? get _installment => quotaController.data;
+  bool get _loading => quotaController.loading;
+  String? get _error => quotaController.error == null
+      ? null
+      : _friendlyError(quotaController.error!);
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    quotaController.addListener(_onQuotaChanged);
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final installment = await _api.getInstallment(widget.installmentCode);
-      if (mounted) setState(() => _installment = installment);
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = _friendlyError(error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
+  @override
+  void didUpdateWidget(covariant InstallmentDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.installmentCode != widget.installmentCode ||
+        oldWidget.apiClient != widget.apiClient) {
+      quotaController.removeListener(_onQuotaChanged);
+      quotaController.dispose();
+      quotaController = InstallmentRefreshController(
+        widget.installmentCode,
+        _api.getInstallment,
+      )..addListener(_onQuotaChanged);
+      bindQuotaRoute();
     }
   }
+
+  void _onQuotaChanged() => rebuildQuota();
+
+  @override
+  void dispose() {
+    quotaController.removeListener(_onQuotaChanged);
+    super.dispose();
+    quotaController.dispose();
+  }
+
+  Future<void> _load() => quotaController.refresh();
 
   Future<void> _showQr() async {
     final colors = context.ormanColors;
@@ -75,13 +94,13 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
   }
 
   Future<void> _showPaymentHistoryNotice() async {
-    final colors = context.ormanColors;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: colors.surface,
-      showDragHandle: true,
-      builder: (context) => const _PaymentHistoryUnavailableSheet(),
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PaymentHistoryScreen(
+          apiClient: widget.apiClient,
+          installmentCode: widget.installmentCode,
+        ),
+      ),
     );
   }
 
@@ -91,16 +110,15 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
         builder: (context) => PaymentFormPage(
           apiClient: widget.apiClient,
           installment: installment,
+          refreshController: quotaController,
         ),
       ),
     );
+    if (!mounted) return;
     if (submitted == true && mounted) {
-      await _load();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Comprobante enviado correctamente.')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Comprobante enviado correctamente.')),
+      );
     }
   }
 
@@ -114,16 +132,18 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
       balance: installment?.balance,
       pendingReviewAmount: installment?.pendingReviewAmount,
     );
+    final pendingReviewAmount = installment?.pendingReviewAmount ?? 0;
+    final hasPendingReview = pendingReviewAmount > 0;
     final paymentBlocked =
+        !quotaController.verified ||
         status == 'PAGADA' ||
         status == 'ANULADA' ||
+        hasPendingReview ||
         maximumRegistrableCents <= 0;
-    final reviewCoversRemainingBalance =
+    final showPaymentButton =
         status != 'PAGADA' &&
         status != 'ANULADA' &&
-        maximumRegistrableCents == 0 &&
-        (installment?.pendingReviewAmount ?? 0) > 0 &&
-        (installment?.balance ?? 0) > 0;
+        (hasPendingReview || maximumRegistrableCents > 0);
     final statusRole = installment == null
         ? OrmanSemanticRole.neutral
         : installmentStatusRole(installment.status);
@@ -133,6 +153,7 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: const Text('Detalle de cuota'),
+          actions: const [NotificationBell()],
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
         ),
@@ -233,19 +254,23 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
                   icon: Icons.history_rounded,
                   onPressed: _showPaymentHistoryNotice,
                 ),
-                if (!paymentBlocked) ...[
+                if (showPaymentButton) ...[
                   const SizedBox(height: AppSpacing.x2),
                   OrmanPrimaryButton(
                     label: 'Registrar pago',
                     icon: Icons.receipt_long_outlined,
-                    onPressed: () => _registerPayment(installment),
+                    onPressed: paymentBlocked
+                        ? null
+                        : () => _registerPayment(installment),
                   ),
                 ],
-                if (reviewCoversRemainingBalance) ...[
+                if (hasPendingReview) ...[
                   const SizedBox(height: AppSpacing.x3),
                   OrmanCard(
                     child: Text(
-                      'Tienes un pago pendiente de revisión que cubre el saldo restante.',
+                      'Tienes ${Formatters.currency(pendingReviewAmount)} '
+                      'pendientes de revisión para esta cuota. Espera a que '
+                      'se resuelvan antes de presentar otro pago.',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colors.textFor(OrmanSemanticRole.warning),
@@ -256,12 +281,20 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
                 if (_error != null) ...[
                   const SizedBox(height: AppSpacing.x3),
                   Text(
-                    _error!,
+                    'No se pudo actualizar la cuota. Los datos visibles pueden estar desactualizados. ${_error!}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colors.textFor(OrmanSemanticRole.danger),
                     ),
                   ),
                 ],
+                if (_error != null)
+                  OrmanSecondaryButton(
+                    label: 'Reintentar',
+                    icon: Icons.refresh,
+                    onPressed: _load,
+                  ),
+                if (quotaController.stale && !_loading && _error == null)
+                  const Text('La cuota está pendiente de actualización.'),
                 if (_loading) ...[
                   const SizedBox(height: AppSpacing.x3),
                   const LinearProgressIndicator(),
@@ -269,48 +302,6 @@ class _InstallmentDetailPageState extends State<InstallmentDetailPage> {
               ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PaymentHistoryUnavailableSheet extends StatelessWidget {
-  const _PaymentHistoryUnavailableSheet();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = context.ormanColors;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.x4,
-          AppSpacing.x3,
-          AppSpacing.x4,
-          AppSpacing.x5,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Historial de pagos', style: theme.textTheme.titleLarge),
-            const SizedBox(height: AppSpacing.x3),
-            OrmanCard(
-              child: Text(
-                'El historial de pagos todavía no está disponible para inquilinos.',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.textMuted,
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.x4),
-            OrmanSecondaryButton(
-              label: 'Cerrar',
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ],
         ),
       ),
     );
