@@ -52,7 +52,7 @@ Las restricciones indicadas corresponden a `pubspec.yaml`; las versiones resuelt
 | `flutter_local_notifications` | `^22.3.1` | 22.3.1 | Presentación local en foreground |
 | `flutter_lints` / `flutter_launcher_icons` | `^6.0.0` / `^0.14.4` | 6.0.0 / 0.14.4 | Análisis estático e icono de aplicación |
 
-La versión de aplicación declarada en `pubspec.yaml` es **1.0.0+1**. En Android corresponde a `versionName` 1.0.0 y `versionCode` 1.
+La versión de aplicación declarada en `pubspec.yaml` es **1.0.1+2**. En Android corresponde a `versionName` 1.0.1 y `versionCode` 2.
 
 ## 3. Requisitos previos
 
@@ -153,40 +153,26 @@ Estos comandos describen cómo ejecutar las comprobaciones. La verificación del
 
 ## 9. APK de entrega y distribución
 
-El APK preparado para la entrega académica tiene los siguientes datos:
+La versión de entrega para Android se distribuye mediante GitHub Releases.
 
-- **Versión:** 1.0.0.
-- **Número de compilación Android:** 1.
-- **Archivo:** `ORMAN-1.0.0.apk`.
-- **Ubicación relativa en el espacio de trabajo:** `build/entrega/ORMAN-1.0.0.apk`.
-- **Backend configurado:** `https://orman-backend-e09w.onrender.com` mediante `API_BASE_URL`.
-- **Firma:** clave propia de lanzamiento, certificado `ORMAN Mobile Release`; verificada con `apksigner` y esquema APK v2.
+- **APK:** [Descargar ORMAN-1.0.1.apk](https://github.com/Xavier2206/Orman_Mobile/releases/download/v1.0.1/ORMAN-1.0.1.apk).
+- **Release:** [ORMAN Mobile v1.0.1](https://github.com/Xavier2206/Orman_Mobile/releases/tag/v1.0.1).
+- **Versión y compilación:** `1.0.1` y `2`.
+- **Paquete:** `com.orman.orman`.
+- **Arquitecturas:** `armeabi-v7a`, `arm64-v8a` y `x86_64` en un único APK.
+- **Tamaño:** 55.515.481 bytes.
+- **SHA-256:** `7302ffa4294ba012ebf136b1775c3c1aab6bcc389e94b0c1fd69009944f392f8`.
+- **Firma:** certificado `ORMAN Mobile Release`, validado con `apksigner` mediante el esquema v2.
 
-El comando de compilación utilizado para generar un APK release conectado al Backend de producción es:
+El APK se compiló con el backend de producción en Render:
 
 ```bash
-flutter build apk --release --dart-define=API_BASE_URL=https://orman-backend-e09w.onrender.com
+flutter build apk --release --no-pub --target-platform=android-arm,android-arm64,android-x64 --dart-define=API_BASE_URL=https://orman-backend-e09w.onrender.com
 ```
 
-La firma release requiere una clave y una configuración privadas externas al repositorio, según la configuración Gradle actual. No se deben incorporar esos archivos privados al control de versiones.
+Gradle utiliza una clave y una configuración de firma privadas, externas al repositorio.
 
-### Comprobaciones comunicadas
-
-- El agente verificó la compilación del APK, sus metadatos y su firma.
-- El autor confirmó posteriormente la instalación y el funcionamiento en un teléfono Android; Android mostró la versión 1.0.0.
-- No se registran aquí resultados de ejecución de pruebas automatizadas.
-
-### Descargar APK
-
-Para esta entrega se publicará un único APK directamente en el repositorio, dentro de `build/entrega/`, en la rama `main`:
-
-- **Versión:** 1.0.0.
-- **Número de compilación:** 1.
-- **Archivo:** `ORMAN-1.0.0.apk`.
-- **Descarga directa:** [ORMAN-1.0.0.apk](https://github.com/Xavier2206/Orman_Mobile/raw/refs/heads/main/build/entrega/ORMAN-1.0.0.apk).
-- **Ver archivo en GitHub:** [ORMAN-1.0.0.apk](https://github.com/Xavier2206/Orman_Mobile/blob/main/build/entrega/ORMAN-1.0.0.apk).
-
-La rama local y la rama publicada `origin/main` son `main`. Los enlaces apuntan a esa rama y quedarán disponibles después de que el autor haga commit y push; todavía no se afirma que funcionen. El directorio `build/` continúa excluido de Git y el resto de sus archivos generados permanece ignorado. GitHub Releases queda como alternativa futura de distribución.
+Se verificaron los metadatos, la firma y el SHA-256 del APK descargado de la Release sin iniciar sesión. El autor confirmó el funcionamiento en dos dispositivos Android.
 
 ## 10. Licencia
 
